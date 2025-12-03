@@ -4,128 +4,62 @@ import React, { useState, useEffect } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from 'recharts';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-// import { TasksAPI, FoodTasksAPI, HealthTasksAPI, WorkTasksAPI } from '@/lib/api';
-// import { BaseTask } from '@/lib/types';
-// import { FoodTask } from '@/lib/api/foodTasks';
-// import { HealthTask } from '@/lib/api/healthTasks';
-// import { WorkTask } from '@/lib/api/workTasks';
+import { AnalyticsAPI } from '@/lib/api';
 
 interface TaskCompletionData {
   date: string;
   completed: number;
-  total: number;
   completionRate: number;
 }
 
-type TimePeriod = 'week' | 'month' | 'year';
+type TimePeriod = 'week' | 'month';
 
 const TaskCompletionGraph: React.FC = () => {
   const [timePeriod, setTimePeriod] = useState<TimePeriod>('week');
   const [data, setData] = useState<TaskCompletionData[]>([]);
+  const [weeklyOverview, setWeeklyOverview] = useState({
+    totalCompleted: 0,
+    completionRate: 0,
+    bestDay: 0
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  const getDateRange = (period: TimePeriod) => {
-    const now = new Date();
-    const start = new Date();
-
-    switch (period) {
-      case 'week':
-        start.setDate(now.getDate() - 7);
-        break;
-      case 'month':
-        start.setMonth(now.getMonth() - 1);
-        break;
-      case 'year':
-        start.setFullYear(now.getFullYear() - 1);
-        break;
-    }
-
-    return { start, end: now };
-  };
-
-  const formatDate = (date: Date, period: TimePeriod) => {
-    switch (period) {
-      case 'week':
-        return date.toLocaleDateString('en-US', { weekday: 'short' });
-      case 'month':
-        return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      case 'year':
-        return date.toLocaleDateString('en-US', { month: 'short' });
-    }
-  };
-
-  const generateDateLabels = (period: TimePeriod) => {
-    const { start, end } = getDateRange(period);
-    const labels: string[] = [];
-    const current = new Date(start);
-
-    switch (period) {
-      case 'week':
-        for (let i = 0; i < 7; i++) {
-          labels.push(formatDate(new Date(current), period));
-          current.setDate(current.getDate() + 1);
-        }
-        break;
-      case 'month':
-        for (let i = 0; i < 30; i++) {
-          labels.push(formatDate(new Date(current), period));
-          current.setDate(current.getDate() + 1);
-        }
-        break;
-      case 'year':
-        for (let i = 0; i < 12; i++) {
-          labels.push(formatDate(new Date(current), period));
-          current.setMonth(current.getMonth() + 1);
-        }
-        break;
-    }
-
-    return labels;
-  };
 
   const fetchTaskCompletionData = async () => {
     try {
       setLoading(true);
       setError(null);
 
-      const { start, end } = getDateRange(timePeriod);
-      const dateLabels = generateDateLabels(timePeriod);
+      const days = timePeriod === 'week' ? 7 : 30;
 
-      // For now, use fallback data to avoid API issues
-      // TODO: Implement proper API calls once backend is ready
-      const fallbackData: TaskCompletionData[] = dateLabels.map((label, index) => {
-        const completed = Math.floor(Math.random() * 8) + 2; // 2-10 tasks
-        const total = completed + Math.floor(Math.random() * 3) + 1; // 1-3 pending
-        const completionRate = Math.round((completed / total) * 100);
-        
+      // Fetch data from your analytics API
+      const [dailyTasks, completionByDay, overview, bestDay] = await Promise.all([
+        AnalyticsAPI.getDailyTasks(days),
+        AnalyticsAPI.getCompletionRateByDay(days),
+        AnalyticsAPI.getWeeklyOverview(),
+        AnalyticsAPI.getBestDay()
+      ]);
+
+      // Transform the data for the charts
+      const chartData: TaskCompletionData[] = dailyTasks.map((daily, index) => {
+        const dayCompletion = completionByDay.find(c => c.day === daily.day);
         return {
-          date: label,
-          completed,
-          total,
-          completionRate
+          date: daily.day,
+          completed: daily.count,
+          completionRate: dayCompletion?.rate || 0
         };
       });
-      setData(fallbackData);
+
+      setData(chartData);
+      setWeeklyOverview({
+        totalCompleted: overview.totalCompleted,
+        completionRate: overview.completionRate,
+        bestDay: bestDay.count
+      });
+
     } catch (err) {
       console.error('Error fetching task completion data:', err);
-      setError('Failed to load task completion data');
-      
-      // Fallback data for demo purposes
-      const dateLabels = generateDateLabels(timePeriod);
-      const fallbackData: TaskCompletionData[] = dateLabels.map((label, index) => {
-        const completed = Math.floor(Math.random() * 8) + 2; // 2-10 tasks
-        const total = completed + Math.floor(Math.random() * 3) + 1; // 1-3 pending
-        const completionRate = Math.round((completed / total) * 100);
-        
-        return {
-          date: label,
-          completed,
-          total,
-          completionRate
-        };
-      });
-      setData(fallbackData);
+      setError('Failed to load analytics data');
     } finally {
       setLoading(false);
     }
@@ -140,24 +74,9 @@ const TaskCompletionGraph: React.FC = () => {
   };
 
   const getChartTitle = () => {
-    switch (timePeriod) {
-      case 'week':
-        return 'Tasks Completed This Week';
-      case 'month':
-        return 'Tasks Completed This Month';
-      case 'year':
-        return 'Tasks Completed This Year';
-    }
-  };
-
-  const getTotalCompleted = () => {
-    return data.reduce((sum, item) => sum + item.completed, 0);
-  };
-
-  const getAverageCompletionRate = () => {
-    if (data.length === 0) return 0;
-    const totalRate = data.reduce((sum, item) => sum + item.completionRate, 0);
-    return Math.round(totalRate / data.length);
+    return timePeriod === 'week' 
+      ? 'Tasks Completed This Week' 
+      : 'Tasks Completed This Month';
   };
 
   if (loading) {
@@ -186,7 +105,7 @@ const TaskCompletionGraph: React.FC = () => {
           
           {/* Time Period Selector */}
           <div className="flex space-x-2 mt-4 sm:mt-0">
-            {(['week', 'month', 'year'] as TimePeriod[]).map((period) => (
+            {(['week', 'month'] as TimePeriod[]).map((period) => (
               <Button
                 key={period}
                 variant={timePeriod === period ? 'primary' : 'outline'}
@@ -204,17 +123,15 @@ const TaskCompletionGraph: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-blue-50 p-4 rounded-lg">
             <div className="text-sm text-blue-600 font-medium">Total Completed</div>
-            <div className="text-2xl font-bold text-blue-900">{getTotalCompleted()}</div>
+            <div className="text-2xl font-bold text-blue-900">{weeklyOverview.totalCompleted}</div>
           </div>
           <div className="bg-green-50 p-4 rounded-lg">
             <div className="text-sm text-green-600 font-medium">Average Rate</div>
-            <div className="text-2xl font-bold text-green-900">{getAverageCompletionRate()}%</div>
+            <div className="text-2xl font-bold text-green-900">{weeklyOverview.completionRate}%</div>
           </div>
           <div className="bg-purple-50 p-4 rounded-lg">
             <div className="text-sm text-purple-600 font-medium">Best Day</div>
-            <div className="text-2xl font-bold text-purple-900">
-              {data.length > 0 ? Math.max(...data.map(d => d.completed)) : 0}
-            </div>
+            <div className="text-2xl font-bold text-purple-900">{weeklyOverview.bestDay}</div>
           </div>
         </div>
 
@@ -243,7 +160,6 @@ const TaskCompletionGraph: React.FC = () => {
                 formatter={(value: number, name: string) => [
                   value,
                   name === 'completed' ? 'Completed' : 
-                  name === 'total' ? 'Total' : 
                   name === 'completionRate' ? 'Completion Rate (%)' : name
                 ]}
                 labelFormatter={(label) => `Date: ${label}`}
